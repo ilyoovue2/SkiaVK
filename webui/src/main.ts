@@ -18,7 +18,14 @@ import {
   showToast,
   triggerReboot,
 } from './bridge';
-import { mountApp, patchDom } from './dom';
+import { mountApp, patchDom, themeName } from './dom';
+import {
+  applyTranslations,
+  initLocale,
+  setLocalePreference,
+  t,
+  uiMessage,
+} from './i18n';
 import { applyTheme, getSavedThemeMode, initMonetBridge, syncDevicePalette } from './monet';
 import { initPager } from './pager';
 import type { AppState, HwuiMode, ReMode, ThemeMode } from './types';
@@ -33,18 +40,26 @@ const state: AppState = {
   isRefreshing: false,
   status: cached.status,
   logs: cached.logs,
-  bannerMessage: null,
-  bannerTone: 'info',
-  errorDetail: null,
+  banner: null,
   isPreviewMode: false,
 };
 
+initLocale(() => syncLocaleUi());
 initMonetBridge(() => patchDom(state));
 
 const root = document.getElementById('app');
 if (root) {
   mountApp(root);
   patchDom(state);
+}
+
+function syncLocaleUi(): void {
+  if (root) applyTranslations(root);
+  patchDom(state);
+}
+
+function describeError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 const topBar = document.getElementById('top-bar');
@@ -87,11 +102,12 @@ async function refreshAll(): Promise<void> {
     state.isPreviewMode = preview;
     state.logs = logs;
     state.lifecycle = preview ? 'degraded' : 'idle';
-    state.errorDetail = null;
   } catch (err) {
     state.lifecycle = 'error';
-    state.bannerMessage = err instanceof Error ? err.message : String(err);
-    state.bannerTone = 'error';
+    state.banner = {
+      tone: 'error',
+      message: uiMessage('error.refresh', describeError(err)),
+    };
   } finally {
     state.isRefreshing = false;
     patchDom(state);
@@ -117,7 +133,7 @@ function applyOptimisticConfig(hwui: HwuiMode, re: ReMode, bp: 0 | 1): void {
     needsReboot,
   };
   patchDom(state);
-  showToast(needsReboot ? 'Saved. Reboot to apply.' : 'Settings saved');
+  showToast(t(needsReboot ? 'toast.savedReboot' : 'toast.saved'));
 
   enqueueConfigSave(
     hwui,
@@ -141,8 +157,10 @@ function applyOptimisticConfig(hwui: HwuiMode, re: ReMode, bp: 0 | 1): void {
       patchDom(state);
     },
     (err) => {
-      state.bannerMessage = err instanceof Error ? err.message : String(err);
-      state.bannerTone = 'error';
+      state.banner = {
+        tone: 'error',
+        message: uiMessage('error.saveConfig', describeError(err)),
+      };
       patchDom(state);
       void refreshAll();
     },
@@ -154,12 +172,12 @@ document.getElementById('theme-btn')?.addEventListener('click', () => {
   state.themeMode = next;
   applyTheme(next);
   patchDom(state);
-  showToast(`Theme: ${next}`);
+  showToast(t('toast.theme', themeName(next)));
 });
 
 document.getElementById('refresh-btn')?.addEventListener('click', () => {
   void refreshAll();
-void syncDevicePalette(fetchMonetSeed);
+  void syncDevicePalette(fetchMonetSeed);
 });
 
 document.getElementById('bp-switch')?.addEventListener('change', (e) => {
@@ -170,8 +188,18 @@ document.getElementById('bp-switch')?.addEventListener('change', (e) => {
 });
 
 root?.addEventListener('click', async (event) => {
-  const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-action], [data-hwui], [data-re]');
+  const target = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+    '[data-action], [data-hwui], [data-re], [data-locale-pref]',
+  );
   if (!target) return;
+
+  const localePreference = target.dataset.localePref;
+  if (localePreference === 'auto' || localePreference === 'en' || localePreference === 'zh-CN') {
+    (document.getElementById('language-dialog') as (HTMLElement & { close: () => void }) | null)?.close();
+    setLocalePreference(localePreference);
+    syncLocaleUi();
+    return;
+  }
 
   const hwui = target.dataset.hwui as HwuiMode | undefined;
   if (hwui && state.status) {
@@ -193,56 +221,71 @@ root?.addEventListener('click', async (event) => {
   } else if (action === 'purge') {
     try {
       const count = await purgeShaderCache();
-      state.bannerMessage = `Purged ${count} shader/pipeline cache file(s).`;
-      state.bannerTone = 'info';
+      state.banner = { tone: 'info', message: uiMessage('banner.purged', count) };
       state.logs = await fetchLogs();
-      showToast(`Purged ${count} cache files`);
+      showToast(t('toast.purged', count));
       patchDom(state);
     } catch (err) {
-      state.bannerMessage = err instanceof Error ? err.message : String(err);
-      state.bannerTone = 'error';
+      state.banner = {
+        tone: 'error',
+        message: uiMessage('error.purgeCache', describeError(err)),
+      };
       patchDom(state);
     }
   } else if (action === 'reset-guard') {
     try {
       state.status = await resetBootloopGuard();
-      state.bannerMessage = 'Bootloop guard reset.';
-      state.bannerTone = 'info';
+      state.banner = { tone: 'info', message: uiMessage('banner.guardReset') };
       state.logs = await fetchLogs();
       patchDom(state);
     } catch (err) {
-      state.bannerMessage = err instanceof Error ? err.message : String(err);
-      state.bannerTone = 'error';
+      state.banner = {
+        tone: 'error',
+        message: uiMessage('error.resetGuard', describeError(err)),
+      };
       patchDom(state);
     }
   } else if (action === 'copy-logs') {
     try {
       await navigator.clipboard.writeText(state.logs);
-      showToast('Copied runtime log');
+      showToast(t('toast.copied'));
     } catch {
-      state.bannerMessage = 'Clipboard unavailable in this WebView.';
-      state.bannerTone = 'warn';
+      state.banner = { tone: 'warn', message: uiMessage('banner.clipboardUnavailable') };
       patchDom(state);
     }
   } else if (action === 'clear-logs') {
     try {
       await clearLogs();
       state.logs = await fetchLogs();
-      state.bannerMessage = 'Runtime log cleared.';
-      state.bannerTone = 'info';
+      state.banner = { tone: 'info', message: uiMessage('banner.logsCleared') };
       patchDom(state);
     } catch (err) {
-      state.bannerMessage = err instanceof Error ? err.message : String(err);
-      state.bannerTone = 'error';
+      state.banner = {
+        tone: 'error',
+        message: uiMessage('error.clearLogs', describeError(err)),
+      };
       patchDom(state);
     }
+  } else if (action === 'open-language') {
+    (document.getElementById('language-dialog') as (HTMLElement & { show: () => void }) | null)?.show();
+  } else if (action === 'close-language') {
+    (document.getElementById('language-dialog') as (HTMLElement & { close: () => void }) | null)?.close();
   } else if (action === 'open-reboot') {
     (document.getElementById('reboot-dialog') as (HTMLElement & { show: () => void }) | null)?.show();
   } else if (action === 'close-reboot') {
     (document.getElementById('reboot-dialog') as (HTMLElement & { close: () => void }) | null)?.close();
   } else if (action === 'confirm-reboot') {
     (document.getElementById('reboot-dialog') as (HTMLElement & { close: () => void }) | null)?.close();
-    await triggerReboot();
+    try {
+      const result = await triggerReboot();
+      if (result === 'preview') showToast(t('toast.previewRebootSkipped'));
+    } catch (err) {
+      state.banner = {
+        tone: 'error',
+        message: uiMessage('error.reboot', describeError(err)),
+      };
+      patchDom(state);
+    }
   }
 });
 

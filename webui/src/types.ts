@@ -1,8 +1,11 @@
+import type { UiMessage } from './i18n';
+
 export type HwuiMode = 'skiavk' | 'skiagl' | 'default';
 export type ReMode = 'off' | 'skiavkthreaded' | 'skiavk';
 export type PageId = 'home' | 'pipeline' | 'logs';
 export type ThemeMode = 'auto' | 'dark' | 'light';
 export type UiLifecycleState = 'idle' | 'loading' | 'empty' | 'error' | 'degraded';
+export type BannerTone = 'info' | 'warn' | 'error';
 
 export interface SkiaVkStatus {
   version: string;
@@ -41,8 +44,6 @@ export interface AppState {
   isRefreshing: boolean;
   status: SkiaVkStatus | null;
   logs: string;
-  bannerMessage: string | null;
-  bannerTone: 'info' | 'warn' | 'error';
-  errorDetail: string | null;
+  banner: { message: UiMessage; tone: BannerTone } | null;
   isPreviewMode: boolean;
 }

@@ -5,6 +5,9 @@ import type { HwuiMode, ReMode, SkiaVkStatus } from './types';
 const CTL_PATH = '/data/adb/modules/skia_vulkan/scripts/skiavk-ctl.sh';
 const STATUS_CACHE_KEY = 'skiavk_status_cache';
 const LOGS_CACHE_KEY = 'skiavk_logs_cache';
+// The ctl protocol uses this English sentence to mean "no entries yet".
+// It is an empty-state marker, not a runtime log line to display verbatim.
+const EMPTY_LOGS_NOTICE = 'No runtime logs recorded yet.';
 
 const PREVIEW_STATUS: SkiaVkStatus = {
   version: 'v4.0.1',
@@ -47,10 +50,14 @@ let pendingCfg: { hwui: HwuiMode; re: ReMode; bp: 0 | 1 } | null = null;
 let cfgQueueRunning = false;
 let cfgSaveTimer = 0;
 
+function normalizeLogs(logs: string): string {
+  return logs.trim() === EMPTY_LOGS_NOTICE ? '' : logs;
+}
+
 export function getCachedBootState(): { status: SkiaVkStatus | null; logs: string } {
   try {
     const rawStatus = localStorage.getItem(STATUS_CACHE_KEY);
-    const rawLogs = localStorage.getItem(LOGS_CACHE_KEY) || '';
+    const rawLogs = normalizeLogs(localStorage.getItem(LOGS_CACHE_KEY) || '');
     return {
       status: rawStatus ? (JSON.parse(rawStatus) as SkiaVkStatus) : null,
       logs: rawLogs,
@@ -149,7 +156,7 @@ export async function updateConfig(
     cfgReMode?: ReMode;
     cfgSfBackpressure?: 0 | 1;
   };
-  if (parsed.ok === false) throw new Error(parsed.error || 'Config save failed');
+  if (parsed.ok === false) throw new Error(parsed.error || '');
   return {
     cfgHwuiMode: parsed.cfgHwuiMode ?? hwui,
     cfgReMode: parsed.cfgReMode ?? re,
@@ -193,7 +200,7 @@ export async function purgeShaderCache(): Promise<number> {
   if (!isManagerWebView()) return 14;
   const raw = await runCtl('purge-cache');
   const parsed = JSON.parse(raw) as { ok: boolean; purged?: number; error?: string };
-  if (!parsed.ok) throw new Error(parsed.error || 'Cache purge failed');
+  if (!parsed.ok) throw new Error(parsed.error || '');
   return parsed.purged ?? 0;
 }
 
@@ -217,7 +224,7 @@ export async function resetBootloopGuard(): Promise<SkiaVkStatus> {
 
 export async function fetchLogs(): Promise<string> {
   if (!isManagerWebView()) return previewLogs;
-  const out = await runCtl('logs');
+  const out = normalizeLogs(await runCtl('logs'));
   saveLogsCache(out);
   return out;
 }
@@ -230,12 +237,12 @@ export async function clearLogs(): Promise<void> {
   await runCtl('clear-logs');
 }
 
-export async function triggerReboot(): Promise<void> {
+export async function triggerReboot(): Promise<'preview' | 'requested'> {
   if (!isManagerWebView()) {
-    showToast('Preview mode: reboot skipped');
-    return;
+    return 'preview';
   }
   await runCtl('reboot');
+  return 'requested';
 }
 
 export async function fetchMonetSeed(): Promise<{ seed: string; style: string }> {

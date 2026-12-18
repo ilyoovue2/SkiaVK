@@ -23,6 +23,7 @@ jobs:
         working-directory: webui
         run: |
           bun install --frozen-lockfile
+          bun run test
           bun run build
 
       - name: Lint Shell Scripts
